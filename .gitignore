@@ -1,0 +1,17 @@
+# Rust
+wasm-src/target/
+**/*.rs.bk
+
+# Gradle / Compose
+compose-wasmjs-example/.gradle/
+compose-wasmjs-example/build/
+compose-wasmjs-example/.kotlin/
+compose-wasmjs-example/kotlin-js-store/
+compose-wasmjs-example/local.properties
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
