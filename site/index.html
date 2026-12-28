@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TinyCJK Heiti · 浏览器端实时子集字体</title>
+  <meta name="description" content="TinyCJK v2 Heiti: download ~38 KiB Wasm + 272 KiB model, then generate a real subset TTF in the browser." />
+  <style>
+    :root {
+      --ink: #1c1917;
+      --muted: #57534e;
+      --line: #e7e5e4;
+      --paper: #fafaf9;
+      --card: #ffffff;
+      --accent: #9a3412;
+      --accent-soft: #fff7ed;
+      --ok: #166534;
+      --err: #b91c1c;
+      --shadow: 0 10px 30px rgba(28, 25, 23, 0.06);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Songti SC", "Noto Serif SC", serif;
+      color: var(--ink);
+      background:
+        radial-gradient(1200px 500px at 10% -10%, #ffedd5 0%, transparent 55%),
+        radial-gradient(900px 400px at 100% 0%, #e7e5e4 0%, transparent 50%),
+        var(--paper);
+      min-height: 100vh;
+    }
+    .wrap { max-width: 920px; margin: 0 auto; padding: 28px 20px 56px; }
+    header { margin-bottom: 22px; }
+    .kicker {
+      display: inline-flex; gap: 8px; align-items: center;
+      font-family: ui-sans-serif, system-ui, sans-serif;
+      font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--accent); font-weight: 700;
+    }
+    h1 {
+      font-size: clamp(28px, 5vw, 42px);
+      line-height: 1.15;
+      margin: 8px 0 10px;
+      font-weight: 700;
+    }
+    .lede {
+      font-family: ui-sans-serif, system-ui, sans-serif;
+      color: var(--muted);
+      font-size: 15px;
+      line-height: 1.6;
+      max-width: 46em;
+      margin: 0;
+    }
+    .chips {
+      display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px;
+      font-family: ui-sans-serif, system-ui, sans-serif;
+    }
+    .chip {
+      background: var(--card); border: 1px solid var(--line); border-radius: 999px;
+      padding: 6px 12px; font-size: 12px; color: var(--muted);
+    }
+    .chip strong { color: var(--ink); font-weight: 650; }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      padding: 18px;
+    }
+    label.field {
+      display: block;
+      font-family: ui-sans-serif, system-ui, sans-serif;
+      font-size: 13px; font-weight: 650; color: var(--muted);
+      margin-bottom: 8px;
+    }
+    textarea {
+      width: 100%; min-height: 120px; resize: vertical;
+      font-family: ui-sans-serif, system-ui, sans-serif;
+      font-size: 16px; line-height: 1.5;
+      padding: 12px 14px;
+      border: 1px solid var(--line); border-radius: 12px;
+      background: #fff; color: var(--ink);
+    }
+    textarea:focus { outline: 2px solid #fdba74; border-color: #fb923c; }
+    .controls {
+      display: flex; flex-wrap: wrap; gap: 12px 16px;
+      align-items: center; margin: 16px 0 4px;
+      font-family: ui-sans-serif, system-ui, sans-serif;
+    }
+    .weight {
+      display: flex; align-items: center; gap: 10px; flex: 1 1 240px;
+      font-size: 14px; color: var(--muted);
+    }
+    .weight input[type="range"] { flex: 1; accent-color: var(--accent); }
+    .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+    button {
+      font-family: ui-sans-serif, system-ui, sans-serif;
+      font-size: 13px; font-weight: 650;
+      padding: 8px 12px; border-radius: 10px;
+      border: 1px solid var(--line); background: #fff; color: var(--ink);
+      cursor: pointer;
+    }
+    button:hover { background: #f5f5f4; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary:hover { background: #7c2d12; }
+    button.active { background: var(--accent-soft); border-color: #fdba74; color: var(--accent); }
+    .preview-label {
+      display: flex; justify-content: space-between; gap: 12px; align-items: baseline;
+      margin: 18px 0 8px;
+      font-family: ui-sans-serif, system-ui, sans-serif;
+      font-size: 13px; font-weight: 650; color: var(--muted);
+    }
+    .preview {
+      border: 1px solid var(--line); border-radius: 14px;
+      padding: clamp(18px, 4vw, 28px);
+      min-height: 160px;
+      font-size: clamp(28px, 6vw, 42px);
+      line-height: 1.45;
+      background: linear-gradient(#fff, #fafaf9);
+      white-space: pre-wrap; word-break: break-word;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+    .stat {
+      background: var(--paper); border: 1px solid var(--line); border-radius: 12px;
+      padding: 10px 12px;
+      font-family: ui-sans-serif, system-ui, sans-serif;
+    }
+    .stat .k { font-size: 11px; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+    .stat .v { font-size: 18px; font-weight: 700; margin-top: 4px; }
+    .status {
+      margin-top: 12px;
+      font-family: ui-sans-serif, system-ui, sans-serif;
+      font-size: 13px; color: var(--muted);
+    }
+    .status.ok { color: var(--ok); }
+    .status.err { color: var(--err); }
+    footer {
+      margin-top: 22px;
+      font-family: ui-sans-serif, system-ui, sans-serif;
+      font-size: 13px; color: var(--muted); line-height: 1.6;
+    }
+    footer a { color: var(--accent); }
+    @media (max-width: 720px) {
+      .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .wrap { padding: 20px 14px 40px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="kicker">TinyCJK v2 · Heiti subset</div>
+      <h1>浏览器里按需生成黑体 TTF<br />On-demand Heiti fonts in the browser</h1>
+      <p class="lede">
+        只需下载约 38 KiB 的 Wasm 运行时和 272 KiB 汉字模型，即可在本地为任意中文文本生成真正的 TrueType 子集字体。
+        Download a ~38 KiB Wasm runtime and a 272 KiB model, then assemble a real subset <code>.ttf</code> for whatever Chinese text you type.
+      </p>
+      <div class="chips">
+        <span class="chip"><strong>tinycjk.wasm</strong> 96.6 KiB · gzip ~38 KiB</span>
+        <span class="chip"><strong>tiny_cjk_model.gz</strong> 271.6 KiB</span>
+        <span class="chip"><strong>覆盖</strong> 9,574 汉字 / CJK coverage</span>
+        <span class="chip"><strong>输出</strong> 标准 TTF · FontFace API</span>
+      </div>
+    </header>
+
+    <section class="panel">
+      <label class="field" for="input">输入任意中文 / Type any Chinese text</label>
+      <textarea id="input">你好世界！这是 TinyCJK 黑体 Wasm 子集字体测试。
+为着团困固国问赢林休好明 2026
+任意输入汉字，浏览器现场拼出 TTF 渲染。</textarea>
+
+      <div class="controls">
+        <div class="weight">
+          <span>笔画粗细 / Weight <strong id="swVal">56</strong></span>
+          <input id="sw" type="range" min="36" max="100" value="56" step="2" />
+        </div>
+        <div class="btns">
+          <button id="btnReg" class="active" type="button">Regular (56)</button>
+          <button id="btnBold" type="button">Bold (92)</button>
+          <button id="btnDownload" class="primary" type="button">下载子集 .ttf / Download</button>
+        </div>
+      </div>
+
+      <div class="preview-label">
+        <span>实时预览 / Live preview</span>
+        <span id="familyHint">等待字体生成…</span>
+      </div>
+      <div id="preview" class="preview">正在加载 Wasm 与模型… / Loading Wasm and model…</div>
+
+      <div class="stats">
+        <div class="stat"><div class="k">唯一字符 Unique</div><div class="v" id="statUnique">—</div></div>
+        <div class="stat"><div class="k">生成耗时 Latency</div><div class="v" id="statMs">—</div></div>
+        <div class="stat"><div class="k">子集大小 TTF size</div><div class="v" id="statSize">—</div></div>
+        <div class="stat"><div class="k">模型字数 Model</div><div class="v" id="statModel">—</div></div>
+      </div>
+      <div id="status" class="status">正在初始化… / Initializing…</div>
+    </section>
+
+    <footer>
+      源码与 Compose Multiplatform <code>wasmJs</code> 示例：
+      <a href="https://github.com/adamglin0/tinycjk">github.com/adamglin0/tinycjk</a>
+    </footer>
+  </div>
+
+  <script type="module">
+    import { initTinyCjk, buildSubsetTtf } from "./tinycjk-loader.mjs";
+
+    const inputEl = document.getElementById("input");
+    const swEl = document.getElementById("sw");
+    const swValEl = document.getElementById("swVal");
+    const previewEl = document.getElementById("preview");
+    const statusEl = document.getElementById("status");
+    const familyHintEl = document.getElementById("familyHint");
+    const btnReg = document.getElementById("btnReg");
+    const btnBold = document.getElementById("btnBold");
+    const btnDownload = document.getElementById("btnDownload");
+
+    let lastTtf = null;
+    let genCounter = 0;
+    let ready = false;
+
+    function setStatus(text, kind) {
+      statusEl.textContent = text;
+      statusEl.className = "status" + (kind ? " " + kind : "");
+    }
+
+    function syncWeightButtons(sw) {
+      btnReg.classList.toggle("active", Number(sw) === 56);
+      btnBold.classList.toggle("active", Number(sw) === 92);
+    }
+
+    async function update() {
+      if (!ready) return;
+      const text = inputEl.value;
+      const sw = parseFloat(swEl.value);
+      swValEl.textContent = String(sw);
+      syncWeightButtons(sw);
+
+      try {
+        const t0 = performance.now();
+        const ttfBytes = buildSubsetTtf(text, sw);
+        const tGen = performance.now() - t0;
+        lastTtf = ttfBytes;
+
+        const family = "TinyCJKLive_" + (++genCounter);
+        const face = new FontFace(family, ttfBytes);
+        await face.load();
+        document.fonts.add(face);
+
+        previewEl.style.fontFamily = `"${family}", sans-serif`;
+        previewEl.textContent = text || "（空输入 / empty input）";
+
+        const uniqueCount = new Set([...text]).size;
+        document.getElementById("statUnique").textContent = String(uniqueCount);
+        document.getElementById("statMs").textContent = tGen.toFixed(2) + " ms";
+        document.getElementById("statSize").textContent = (ttfBytes.length / 1024).toFixed(1) + " KB";
+        familyHintEl.textContent = "FontFace · " + family;
+        setStatus("子集字体已生成，可直接下载 .ttf。 Subset TTF is ready to download.", "ok");
+
+        window.__tinycjkDemo = {
+          ok: true,
+          uniqueCount,
+          latencyMs: tGen,
+          ttfBytes: ttfBytes.length,
+          magic: Array.from(ttfBytes.slice(0, 4)),
+        };
+      } catch (err) {
+        lastTtf = null;
+        setStatus("生成失败 / Generation failed: " + (err && err.message ? err.message : err), "err");
+        window.__tinycjkDemo = { ok: false, error: String(err) };
+      }
+    }
+
+    btnReg.onclick = () => { swEl.value = 56; update(); };
+    btnBold.onclick = () => { swEl.value = 92; update(); };
+    btnDownload.onclick = () => {
+      if (!lastTtf) return;
+      const blob = new Blob([lastTtf], { type: "font/ttf" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "TinyCJK-Subset.ttf";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    };
+    inputEl.addEventListener("input", update);
+    swEl.addEventListener("input", update);
+
+    (async () => {
+      try {
+        const t0 = performance.now();
+        const count = await initTinyCjk("./tinycjk.wasm", "./tiny_cjk_model.gz");
+        const tInit = performance.now() - t0;
+        document.getElementById("statModel").textContent = String(count);
+        ready = true;
+        setStatus(`已加载 ${count} 个汉字模型（${tInit.toFixed(1)} ms）。 Loaded ${count} character models.`, "ok");
+        await update();
+      } catch (err) {
+        previewEl.textContent = "加载失败 / Failed to load";
+        setStatus("初始化失败 / Init failed: " + (err && err.message ? err.message : err), "err");
+        window.__tinycjkDemo = { ok: false, error: String(err) };
+      }
+    })();
+  </script>
+</body>
+</html>
