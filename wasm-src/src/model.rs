@@ -1,515 +1,299 @@
-use std::collections::HashMap;
-
-pub const MAGIC2: &[u8; 5] = b"TCJK2";
-
-struct Reader<'a> {
-    d: &'a [u8],
-    p: usize,
+#[derive(Clone, Copy)]
+pub struct Point {
+    pub x: i16,
+    pub y: i16,
+    pub on_curve: bool,
 }
 
-impl<'a> Reader<'a> {
-    fn new(d: &'a [u8]) -> Self {
-        Self { d, p: 0 }
+struct GlyphEntry {
+    advance: u16,
+    contour_start: u32,
+    contour_count: u16,
+}
+
+pub struct TinyCjkModel {
+    codepoints: Vec<u32>,
+    glyphs: Vec<GlyphEntry>,
+    contour_pt_starts: Vec<u32>,
+    contour_pt_lens: Vec<u16>,
+    points: Vec<Point>,
+}
+
+fn read_u16_le(data: &[u8], off: usize) -> Option<u16> {
+    if off + 2 > data.len() {
+        return None;
+    }
+    Some(u16::from_le_bytes([data[off], data[off + 1]]))
+}
+
+fn read_u32_le(data: &[u8], off: usize) -> Option<u32> {
+    if off + 4 > data.len() {
+        return None;
+    }
+    Some(u32::from_le_bytes([
+        data[off],
+        data[off + 1],
+        data[off + 2],
+        data[off + 3],
+    ]))
+}
+
+struct Cursor<'a> {
+    buf: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn new(buf: &'a [u8]) -> Self {
+        Self { buf, pos: 0 }
     }
     fn u8(&mut self) -> Result<u8, i32> {
-        if self.p >= self.d.len() {
+        if self.pos >= self.buf.len() {
             return Err(-10);
         }
-        let v = self.d[self.p];
-        self.p += 1;
+        let v = self.buf[self.pos];
+        self.pos += 1;
         Ok(v)
     }
     fn u16_le(&mut self) -> Result<u16, i32> {
-        if self.p + 2 > self.d.len() {
+        if self.pos + 2 > self.buf.len() {
             return Err(-11);
         }
-        let v = u16::from_le_bytes([self.d[self.p], self.d[self.p + 1]]);
-        self.p += 2;
+        let v = u16::from_le_bytes([self.buf[self.pos], self.buf[self.pos + 1]]);
+        self.pos += 2;
         Ok(v)
     }
-    fn f32_le(&mut self) -> Result<f32, i32> {
-        if self.p + 4 > self.d.len() {
+    fn i16_le(&mut self) -> Result<i16, i32> {
+        if self.pos + 2 > self.buf.len() {
             return Err(-12);
         }
-        let v = f32::from_le_bytes([
-            self.d[self.p],
-            self.d[self.p + 1],
-            self.d[self.p + 2],
-            self.d[self.p + 3],
-        ]);
-        self.p += 4;
+        let v = i16::from_le_bytes([self.buf[self.pos], self.buf[self.pos + 1]]);
+        self.pos += 2;
         Ok(v)
     }
-    fn varint(&mut self) -> Result<usize, i32> {
-        let mut v: usize = 0;
-        let mut sh: u32 = 0;
+    fn varint(&mut self) -> Result<u32, i32> {
+        let mut out: u32 = 0;
+        let mut shift: u32 = 0;
         loop {
             let b = self.u8()?;
-            v |= ((b & 0x7f) as usize) << sh;
-            sh += 7;
+            out |= ((b & 0x7F) as u32) << shift;
             if (b & 0x80) == 0 {
-                return Ok(v);
+                return Ok(out);
             }
-            if sh > 35 {
+            shift += 7;
+            if shift > 28 {
                 return Err(-13);
             }
         }
     }
-}
-
-fn f16_to_f64(bits: u16) -> f64 {
-    let sign = ((bits >> 15) & 1) as u32;
-    let exp = ((bits >> 10) & 0x1f) as i32;
-    let frac = (bits & 0x3ff) as u32;
-    let val = if exp == 0 {
-        if frac == 0 {
-            0.0
+    fn s8_esc(&mut self) -> Result<i32, i32> {
+        let b = self.u8()? as i8;
+        if b == -128 {
+            Ok(self.i16_le()? as i32)
         } else {
-            (frac as f64) * 2.0_f64.powi(-24)
+            Ok(b as i32)
         }
-    } else if exp == 31 {
-        if frac == 0 {
-            f64::INFINITY
-        } else {
-            f64::NAN
-        }
-    } else {
-        (1.0 + (frac as f64) / 1024.0) * 2.0_f64.powi(exp - 15)
-    };
-    if sign != 0 { -val } else { val }
-}
-
-#[derive(Clone)]
-pub enum Node {
-    Leaf(usize),
-    Op(u8, Vec<Node>),
-}
-
-struct Layer {
-    rows: usize,
-    cols: usize,
-    w: Vec<f64>, // rows * cols, row-major
-    b: Vec<f64>, // cols
-}
-
-struct TreeInfo {
-    strokes: usize,
-    aspect: f64,
-    composite: bool,
-}
-
-pub struct TinyCjkModel {
-    components: Vec<Vec<Vec<(u8, u8)>>>,
-    aspects: Vec<f64>,
-    chars: HashMap<u32, ([f64; 4], Node)>,
-    choice_residual: [bool; 12],
-    prior: [[[f64; 4]; 3]; 12],
-    mean: Vec<f64>,
-    scale: Vec<f64>,
-    layers: Vec<Layer>,
-    variants: HashMap<(usize, u8, u8), usize>,
-    boxfix: HashMap<u32, Vec<Vec<[f64; 4]>>>,
+    }
 }
 
 impl TinyCjkModel {
     pub fn from_bytes(data: &[u8]) -> Result<Self, i32> {
-        if data.len() < 5 || &data[0..5] != MAGIC2 {
-            return Err(-1);
+        if data.len() < 42 || &data[0..4] != b"TCJ3" {
+            return Err(-2);
         }
-        let raw = &data[5..];
-        let mut p = 0usize;
-        let mut secs: Vec<&[u8]> = Vec::new();
-        while p < raw.len() {
-            if p + 4 > raw.len() {
-                return Err(-2);
-            }
-            let n = u32::from_le_bytes([raw[p], raw[p + 1], raw[p + 2], raw[p + 3]]) as usize;
-            p += 4;
-            if p + n > raw.len() {
-                return Err(-3);
-            }
-            secs.push(&raw[p..p + n]);
-            p += n;
-        }
-        if secs.len() < 5 {
-            return Err(-4);
+        let grid_scale = read_u16_le(data, 4).ok_or(-3)? as i32;
+        let num_glyphs = read_u32_le(data, 6).ok_or(-3)? as usize;
+        let len_cps = read_u32_le(data, 10).ok_or(-3)? as usize;
+        let len_advs = read_u32_le(data, 14).ok_or(-3)? as usize;
+        let len_meta = read_u32_le(data, 18).ok_or(-3)? as usize;
+        let len_sx = read_u32_le(data, 22).ok_or(-3)? as usize;
+        let len_sy = read_u32_le(data, 26).ok_or(-3)? as usize;
+        let len_flags = read_u32_le(data, 30).ok_or(-3)? as usize;
+        let len_dx = read_u32_le(data, 34).ok_or(-3)? as usize;
+        let len_dy = read_u32_le(data, 38).ok_or(-3)? as usize;
+
+        let total = 42usize
+            .checked_add(len_cps)
+            .and_then(|v| v.checked_add(len_advs))
+            .and_then(|v| v.checked_add(len_meta))
+            .and_then(|v| v.checked_add(len_sx))
+            .and_then(|v| v.checked_add(len_sy))
+            .and_then(|v| v.checked_add(len_flags))
+            .and_then(|v| v.checked_add(len_dx))
+            .and_then(|v| v.checked_add(len_dy))
+            .ok_or(-4)?;
+        if total > data.len() || len_advs != num_glyphs {
+            return Err(-5);
         }
 
-        // sec[1]: component library
-        let (components, aspects) = Self::load_lib(secs[1])?;
-        // sec[2]: character table
-        let chars = Self::load_table(secs[2])?;
-        // sec[3]: layout model
-        let (choice_residual, prior, mean, scale, layers) = Self::load_model(secs[3])?;
-        // sec[4]: positional variants
-        let variants = Self::load_variants(secs[4])?;
-        // sec[5]: optional boxfix
-        let boxfix = if secs.len() > 5 && !secs[5].is_empty() {
-            Self::load_boxfix(secs[5], &chars)?
-        } else {
-            HashMap::new()
-        };
+        let mut off = 42;
+        let mut c_cps = Cursor::new(&data[off..off + len_cps]);
+        off += len_cps;
+        let advs_slice = &data[off..off + len_advs];
+        off += len_advs;
+        let mut c_meta = Cursor::new(&data[off..off + len_meta]);
+        off += len_meta;
+        let mut c_sx = Cursor::new(&data[off..off + len_sx]);
+        off += len_sx;
+        let mut c_sy = Cursor::new(&data[off..off + len_sy]);
+        off += len_sy;
+        let mut c_flags = Cursor::new(&data[off..off + len_flags]);
+        off += len_flags;
+        let mut c_dx = Cursor::new(&data[off..off + len_dx]);
+        off += len_dx;
+        let mut c_dy = Cursor::new(&data[off..off + len_dy]);
+
+        let mut codepoints = Vec::with_capacity(num_glyphs);
+        let mut glyphs = Vec::with_capacity(num_glyphs);
+        let mut contour_pt_starts = Vec::with_capacity(num_glyphs * 5);
+        let mut contour_pt_lens = Vec::with_capacity(num_glyphs * 5);
+        let mut points = Vec::with_capacity(len_flags);
+
+        let mut prev_cp: u32 = 0;
+        for g_idx in 0..num_glyphs {
+            prev_cp = prev_cp.wrapping_add(c_cps.varint()?);
+            codepoints.push(prev_cp);
+
+            let advance = (advs_slice[g_idx] as u16) * (grid_scale as u16);
+            let contour_count = c_meta.u8()? as u16;
+            let contour_start = contour_pt_starts.len() as u32;
+
+            let mut prev_sx: i32 = 0;
+            let mut prev_sy: i32 = 0;
+
+            for _ in 0..contour_count {
+                let n_raw = c_meta.u8()?;
+                let n = if n_raw < 255 {
+                    n_raw as usize
+                } else {
+                    c_meta.u16_le()? as usize
+                };
+                let pt_start = points.len() as u32;
+                contour_pt_starts.push(pt_start);
+                contour_pt_lens.push(n as u16);
+
+                if n == 0 {
+                    continue;
+                }
+                let x0 = prev_sx + c_sx.s8_esc()?;
+                let y0 = prev_sy + c_sy.s8_esc()?;
+                prev_sx = x0;
+                prev_sy = y0;
+                let f0 = c_flags.u8()?;
+                points.push(Point {
+                    x: (x0 * grid_scale) as i16,
+                    y: (y0 * grid_scale) as i16,
+                    on_curve: (f0 & 1) != 0,
+                });
+
+                let mut px = x0;
+                let mut py = y0;
+                for _ in 1..n {
+                    let f = c_flags.u8()?;
+                    if (f & 2) != 0 {
+                        px += c_dx.s8_esc()?;
+                    }
+                    if (f & 4) != 0 {
+                        py += c_dy.s8_esc()?;
+                    }
+                    points.push(Point {
+                        x: (px * grid_scale) as i16,
+                        y: (py * grid_scale) as i16,
+                        on_curve: (f & 1) != 0,
+                    });
+                }
+            }
+
+            glyphs.push(GlyphEntry {
+                advance,
+                contour_start,
+                contour_count,
+            });
+        }
 
         Ok(Self {
-            components,
-            aspects,
-            chars,
-            choice_residual,
-            prior,
-            mean,
-            scale,
-            layers,
-            variants,
-            boxfix,
+            codepoints,
+            glyphs,
+            contour_pt_starts,
+            contour_pt_lens,
+            points,
         })
     }
 
     pub fn char_count(&self) -> usize {
-        self.chars.len()
+        self.codepoints.len()
     }
 
-    pub fn has_char(&self, cp: u32) -> bool {
-        self.chars.contains_key(&cp)
-    }
+    pub fn get_glyph(&self, cp: u32, embolden: f32) -> Option<(u16, Vec<Vec<(i16, i16, bool)>>)> {
+        let idx = self.codepoints.binary_search(&cp).ok()?;
+        let entry = &self.glyphs[idx];
+        let c_start = entry.contour_start as usize;
+        let c_end = c_start + entry.contour_count as usize;
+        let mut contours = Vec::with_capacity(entry.contour_count as usize);
 
-    fn load_lib(lib: &[u8]) -> Result<(Vec<Vec<Vec<(u8, u8)>>>, Vec<f64>), i32> {
-        let mut r = Reader::new(lib);
-        let n = r.varint()?;
-        let mut components = Vec::with_capacity(n);
-        for _ in 0..n {
-            let ns = r.varint()?;
-            let mut strokes = Vec::with_capacity(ns);
-            for _ in 0..ns {
-                let npt = r.varint()?;
-                let mut pts = Vec::with_capacity(npt);
-                for _ in 0..npt {
-                    let x = r.u8()?;
-                    let y = r.u8()?;
-                    pts.push((x, y));
-                }
-                strokes.push(pts);
+        for c_idx in c_start..c_end {
+            let p_start = self.contour_pt_starts[c_idx] as usize;
+            let p_len = self.contour_pt_lens[c_idx] as usize;
+            let slice = &self.points[p_start..p_start + p_len];
+            if embolden <= 0.5 || p_len < 3 {
+                let pts = slice.iter().map(|p| (p.x, p.y, p.on_curve)).collect();
+                contours.push(pts);
+            } else {
+                contours.push(offset_contour(slice, embolden));
             }
-            components.push(strokes);
         }
-        let la0 = 0.02_f64.ln();
-        let la1 = 50.0_f64.ln();
-        let mut aspects = Vec::with_capacity(n);
-        for _ in 0..n {
-            let q = r.u8()? as f64;
-            aspects.push((la0 + (q / 255.0) * (la1 - la0)).exp());
-        }
-        Ok((components, aspects))
+        Some((entry.advance, contours))
     }
+}
 
-    fn read_tree(r: &mut Reader) -> Result<Node, i32> {
-        if r.p >= r.d.len() {
-            return Err(-20);
-        }
-        let b = r.d[r.p];
-        if b < 12 {
-            r.p += 1;
-            let arity = if b == 2 || b == 3 { 3 } else { 2 };
-            let mut kids = Vec::with_capacity(arity);
-            for _ in 0..arity {
-                kids.push(Self::read_tree(r)?);
-            }
-            Ok(Node::Op(b, kids))
+/// Outward contour-normal offset for clean synthetic Bold.
+/// TrueType outer contours are CW and inner holes are CCW; in both cases,
+/// the left-hand normal (-dy, +dx) points outward from the filled stroke!
+fn offset_contour(pts: &[Point], offset: f32) -> Vec<(i16, i16, bool)> {
+    let n = pts.len();
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let p_prev = pts[(i + n - 1) % n];
+        let p_curr = pts[i];
+        let p_next = pts[(i + 1) % n];
+
+        let dx1 = (p_curr.x - p_prev.x) as f32;
+        let dy1 = (p_curr.y - p_prev.y) as f32;
+        let len1 = (dx1 * dx1 + dy1 * dy1).sqrt();
+
+        let dx2 = (p_next.x - p_curr.x) as f32;
+        let dy2 = (p_next.y - p_curr.y) as f32;
+        let len2 = (dx2 * dx2 + dy2 * dy2).sqrt();
+
+        let (nx1, ny1) = if len1 > 1e-3 {
+            (-dy1 / len1, dx1 / len1)
         } else {
-            let idx = r.varint()? - 12;
-            Ok(Node::Leaf(idx))
-        }
+            (0.0, 0.0)
+        };
+        let (nx2, ny2) = if len2 > 1e-3 {
+            (-dy2 / len2, dx2 / len2)
+        } else {
+            (nx1, ny1)
+        };
+
+        let bx = nx1 + nx2;
+        let by = ny1 + ny2;
+        let blen = (bx * bx + by * by).sqrt();
+
+        let (ox, oy) = if blen > 1e-3 {
+            let ux = bx / blen;
+            let uy = by / blen;
+            // Miter scale = 1 / dot(u, n1), clamped to 1.35 to prevent spikes at acute tips
+            let dot = (ux * nx1 + uy * ny1).max(0.74);
+            let scale = (offset / dot).min(offset * 1.35);
+            (ux * scale, uy * scale)
+        } else {
+            (nx1 * offset, ny1 * offset)
+        };
+
+        let nx = (p_curr.x as f32 + ox).round().clamp(-3000.0, 3000.0) as i16;
+        let ny = (p_curr.y as f32 + oy).round().clamp(-3000.0, 3000.0) as i16;
+        out.push((nx, ny, p_curr.on_curve));
     }
-
-    fn load_table(table: &[u8]) -> Result<HashMap<u32, ([f64; 4], Node)>, i32> {
-        let mut r = Reader::new(table);
-        let n = r.varint()?;
-        let mut chars = HashMap::with_capacity(n);
-        let mut prev = 0u32;
-        for _ in 0..n {
-            let cp = prev + (r.varint()? as u32);
-            prev = cp;
-            let bb = [
-                r.u8()? as f64 * 4.0 - 128.0,
-                r.u8()? as f64 * 4.0 - 128.0,
-                r.u8()? as f64 * 4.0 - 128.0,
-                r.u8()? as f64 * 4.0 - 128.0,
-            ];
-            let tree = Self::read_tree(&mut r)?;
-            chars.insert(cp, (bb, tree));
-        }
-        Ok(chars)
-    }
-
-    fn load_model(
-        m: &[u8],
-    ) -> Result<([bool; 12], [[[f64; 4]; 3]; 12], Vec<f64>, Vec<f64>, Vec<Layer>), i32> {
-        let mut r = Reader::new(m);
-        let mut choice = [false; 12];
-        for i in 0..12 {
-            choice[i] = r.u8()? != 0;
-        }
-        let mut prior = [[[0.0_f64; 4]; 3]; 12];
-        for op in 0..12 {
-            for slot in 0..3 {
-                for c in 0..4 {
-                    prior[op][slot][c] = f16_to_f64(r.u16_le()?);
-                }
-            }
-        }
-        let nl = r.u8()? as usize;
-        let nf = r.u16_le()? as usize;
-        let mut mean = Vec::with_capacity(nf);
-        for _ in 0..nf {
-            mean.push(r.f32_le()? as f64);
-        }
-        let mut scale = Vec::with_capacity(nf);
-        for _ in 0..nf {
-            scale.push(r.f32_le()? as f64);
-        }
-        let mut layers = Vec::with_capacity(nl);
-        for _ in 0..nl {
-            let rows = r.u16_le()? as usize;
-            let cols = r.u16_le()? as usize;
-            let s = r.f32_le()? as f64;
-            let mut w = Vec::with_capacity(rows * cols);
-            for _ in 0..(rows * cols) {
-                let q = r.u8()? as i8;
-                w.push((q as f64) * s);
-            }
-            let mut b = Vec::with_capacity(cols);
-            for _ in 0..cols {
-                b.push(r.f32_le()? as f64);
-            }
-            layers.push(Layer { rows, cols, w, b });
-        }
-        Ok((choice, prior, mean, scale, layers))
-    }
-
-    fn load_variants(v: &[u8]) -> Result<HashMap<(usize, u8, u8), usize>, i32> {
-        let mut r = Reader::new(v);
-        let n = r.varint()?;
-        let mut variants = HashMap::with_capacity(n);
-        for _ in 0..n {
-            let base = r.varint()?;
-            let op = r.u8()?;
-            let ci = r.u8()?;
-            let vi = r.varint()?;
-            variants.insert((base, op, ci), vi);
-        }
-        Ok(variants)
-    }
-
-    fn collect_arities(node: &Node, out: &mut Vec<usize>) {
-        if let Node::Op(_, kids) = node {
-            out.push(kids.len());
-            for k in kids {
-                Self::collect_arities(k, out);
-            }
-        }
-    }
-
-    fn load_boxfix(
-        x: &[u8],
-        chars: &HashMap<u32, ([f64; 4], Node)>,
-    ) -> Result<HashMap<u32, Vec<Vec<[f64; 4]>>>, i32> {
-        let mut r = Reader::new(x);
-        let n = r.varint()?;
-        let mut boxfix = HashMap::with_capacity(n);
-        let mut prev = 0u32;
-        for _ in 0..n {
-            let cp = prev + (r.varint()? as u32);
-            prev = cp;
-            let tree = match chars.get(&cp) {
-                Some((_, t)) => t,
-                None => return Err(-30),
-            };
-            let mut nodes = Vec::new();
-            Self::collect_arities(tree, &mut nodes);
-            let mut boxes = Vec::with_capacity(nodes.len());
-            for nk in nodes {
-                let mut rels = Vec::with_capacity(nk);
-                for _ in 0..nk {
-                    let b = [
-                        r.u8()? as f64 / 255.0 * 1.6 - 0.3,
-                        r.u8()? as f64 / 255.0 * 1.6 - 0.3,
-                        r.u8()? as f64 / 255.0 * 1.6 - 0.3,
-                        r.u8()? as f64 / 255.0 * 1.6 - 0.3,
-                    ];
-                    rels.push(b);
-                }
-                boxes.push(rels);
-            }
-            boxfix.insert(cp, boxes);
-        }
-        Ok(boxfix)
-    }
-
-    fn tree_info(&self, node: &Node) -> TreeInfo {
-        match node {
-            Node::Leaf(idx) => TreeInfo {
-                strokes: self.components[*idx].len(),
-                aspect: self.aspects[*idx],
-                composite: false,
-            },
-            Node::Op(_, kids) => {
-                let mut ns = 0usize;
-                for k in kids {
-                    ns += self.tree_info(k).strokes;
-                }
-                TreeInfo {
-                    strokes: ns,
-                    aspect: 1.0,
-                    composite: true,
-                }
-            }
-        }
-    }
-
-    fn predict(&self, feats: &[f64]) -> [f64; 4] {
-        let nf = self.mean.len();
-        let mut x = vec![0.0_f64; nf];
-        for i in 0..nf {
-            x[i] = (feats[i] - self.mean[i]) / self.scale[i];
-        }
-        let nl = self.layers.len();
-        for (li, layer) in self.layers.iter().enumerate() {
-            let mut out = layer.b.clone();
-            for r in 0..layer.rows {
-                let xr = x[r];
-                let row_off = r * layer.cols;
-                for c in 0..layer.cols {
-                    out[c] += xr * layer.w[row_off + c];
-                }
-            }
-            if li + 1 < nl {
-                for v in &mut out {
-                    if *v < 0.0 {
-                        *v = 0.0;
-                    }
-                }
-            }
-            x = out;
-        }
-        [x[0], x[1], x[2], x[3]]
-    }
-
-    fn layout(&self, op: u8, kids: &[Node], depth: usize) -> Vec<[f64; 4]> {
-        let n = kids.len();
-        let op_idx = op as usize;
-        let use_residual = self.choice_residual[op_idx];
-        let mut boxes = Vec::with_capacity(n);
-
-        if !use_residual {
-            for k in 0..n {
-                boxes.push(self.prior[op_idx][k]);
-            }
-            return boxes;
-        }
-
-        let infos: Vec<TreeInfo> = kids.iter().map(|k| self.tree_info(k)).collect();
-        let mut sc = [0.0_f64; 3];
-        let mut asp = [0.0_f64; 3];
-        let mut comp = [0.0_f64; 3];
-        let mut st_f = [0.0_f64; 3];
-        let tot: f64 = infos.iter().map(|ki| ki.strokes as f64).sum::<f64>().max(1.0);
-        for i in 0..n {
-            sc[i] = (1.0 + infos[i].strokes as f64).ln();
-            asp[i] = infos[i].aspect.clamp(0.02, 50.0).ln();
-            comp[i] = if infos[i].composite { 1.0 } else { 0.0 };
-            st_f[i] = infos[i].strokes as f64 / tot;
-        }
-
-        for k in 0..n {
-            let mut feats = [0.0_f64; 36];
-            feats[op_idx] = 1.0;
-            feats[12 + k] = 1.0;
-            let mut idx = 15;
-            for i in 0..3 {
-                if i < n {
-                    feats[idx] = sc[i];
-                    feats[idx + 1] = asp[i];
-                    feats[idx + 2] = comp[i];
-                    feats[idx + 3] = st_f[i];
-                }
-                idx += 4;
-            }
-            feats[27] = sc[k];
-            feats[28] = asp[k];
-            feats[29] = comp[k];
-            feats[30] = st_f[k];
-            for i in 0..3 {
-                feats[31 + i] = if i < n { sc[k] - sc[i] } else { 0.0 };
-            }
-            feats[34] = n as f64;
-            feats[35] = depth as f64;
-
-            let pr = self.prior[op_idx][k];
-            let d = self.predict(&feats);
-            boxes.push([pr[0] + d[0], pr[1] + d[1], pr[2] + d[2], pr[3] + d[3]]);
-        }
-        boxes
-    }
-
-    pub fn assemble(&self, cp: u32) -> Option<Vec<Vec<(f64, f64)>>> {
-        let (bb, tree) = self.chars.get(&cp)?;
-        let fix = self.boxfix.get(&cp);
-        let mut fix_i = 0usize;
-        let mut strokes = Vec::new();
-        self.emit(tree, *bb, &mut strokes, None, 0, fix, &mut fix_i);
-        Some(strokes)
-    }
-
-    fn emit(
-        &self,
-        node: &Node,
-        box_: [f64; 4],
-        out: &mut Vec<Vec<(f64, f64)>>,
-        slot: Option<(u8, u8)>,
-        depth: usize,
-        fix: Option<&Vec<Vec<[f64; 4]>>>,
-        fix_i: &mut usize,
-    ) {
-        match node {
-            Node::Leaf(base_idx) => {
-                let mut idx = *base_idx;
-                if let Some((op, ci)) = slot {
-                    if let Some(&vi) = self.variants.get(&(idx, op, ci)) {
-                        idx = vi;
-                    }
-                }
-                let [x0, y0, x1, y1] = box_;
-                let w = x1 - x0;
-                let h = y1 - y0;
-                for s in &self.components[idx] {
-                    let mut pts = Vec::with_capacity(s.len());
-                    for &(qx, qy) in s {
-                        let x = x0 + (qx as f64 / 255.0) * w;
-                        let y = y0 + (qy as f64 / 255.0) * h;
-                        pts.push((x, y));
-                    }
-                    out.push(pts);
-                }
-            }
-            Node::Op(op, kids) => {
-                let rels: Vec<[f64; 4]> = if let Some(f) = fix {
-                    let r = f[*fix_i].clone();
-                    *fix_i += 1;
-                    r
-                } else {
-                    self.layout(*op, kids, depth)
-                };
-                let [x0, y0, x1, y1] = box_;
-                let w = x1 - x0;
-                let h = y1 - y0;
-                for (ci, (k, rb)) in kids.iter().zip(rels.iter()).enumerate() {
-                    let bx0 = x0 + rb[0] * w;
-                    let by0 = y0 + rb[1] * h;
-                    let bx1 = x0 + rb[2] * w;
-                    let by1 = y0 + rb[3] * h;
-                    let cb = [bx0.min(bx1), by0.min(by1), bx0.max(bx1), by0.max(by1)];
-                    self.emit(k, cb, out, Some((*op, ci as u8)), depth + 1, fix, fix_i);
-                }
-            }
-        }
-    }
+    out
 }

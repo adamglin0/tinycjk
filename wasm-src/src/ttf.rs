@@ -1,7 +1,7 @@
 pub struct GlyphData {
     pub codepoint: Option<u32>, // None for .notdef
     pub advance: u16,
-    pub contours: Vec<Vec<(i16, i16)>>,
+    pub contours: Vec<Vec<(i16, i16, bool)>>,
 }
 
 struct Buf(Vec<u8>);
@@ -46,8 +46,8 @@ fn table_checksum(data: &[u8]) -> u32 {
     sum
 }
 
-fn encode_glyph(contours: &[Vec<(i16, i16)>]) -> (Vec<u8>, [i16; 4], u16, u16) {
-    let non_empty: Vec<&Vec<(i16, i16)>> = contours.iter().filter(|c| c.len() >= 3).collect();
+fn encode_glyph(contours: &[Vec<(i16, i16, bool)>]) -> (Vec<u8>, [i16; 4], u16, u16) {
+    let non_empty: Vec<&Vec<(i16, i16, bool)>> = contours.iter().filter(|c| c.len() >= 2).collect();
     if non_empty.is_empty() {
         return (Vec::new(), [0, 0, 0, 0], 0, 0);
     }
@@ -57,7 +57,7 @@ fn encode_glyph(contours: &[Vec<(i16, i16)>]) -> (Vec<u8>, [i16; 4], u16, u16) {
     let mut y_max = i16::MIN;
     let mut total_pts = 0usize;
     for c in &non_empty {
-        for &(x, y) in *c {
+        for &(x, y, _) in *c {
             if x < x_min { x_min = x; }
             if x > x_max { x_max = x; }
             if y < y_min { y_min = y; }
@@ -87,13 +87,13 @@ fn encode_glyph(contours: &[Vec<(i16, i16)>]) -> (Vec<u8>, [i16; 4], u16, u16) {
     let mut prev_x: i32 = 0;
     let mut prev_y: i32 = 0;
     for c in &non_empty {
-        for &(x, y) in *c {
+        for &(x, y, on_curve) in *c {
             let dx = x as i32 - prev_x;
             let dy = y as i32 - prev_y;
             prev_x = x as i32;
             prev_y = y as i32;
 
-            let mut flag: u8 = 0x01; // ON_CURVE
+            let mut flag: u8 = if on_curve { 0x01 } else { 0x00 }; // ON_CURVE
             if dx == 0 {
                 flag |= 0x10; // X_IS_SAME
             } else if (-255..=255).contains(&dx) {
@@ -237,7 +237,7 @@ fn build_name(family: &str, style: &str) -> Vec<u8> {
         (2, style),
         (3, &ps),
         (4, &full),
-        (5, "Version 0.2"),
+        (5, "Version 3.0"),
         (6, &ps),
     ];
 
@@ -404,10 +404,10 @@ pub fn build_ttf(glyphs: &[GlyphData], is_bold: bool) -> Vec<u8> {
     os2.u16(first_cp);
     os2.u16(last_cp);
     os2.i16(880); // sTypoAscender
-    os2.i16(-140); // sTypoDescender
+    os2.i16(-120); // sTypoDescender
     os2.i16(0); // sTypoLineGap
-    os2.u16(900); // usWinAscent
-    os2.u16(160); // usWinDescent
+    os2.u16(1160); // usWinAscent
+    os2.u16(288); // usWinDescent
     os2.u32(1 | (1 << 18)); // ulCodePageRange1 (Latin 1 + Chinese Simplified)
     os2.u32(0);
     os2.i16(500); // sxHeight
