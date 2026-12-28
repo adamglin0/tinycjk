@@ -14,11 +14,9 @@
             background: #ffffff;
         }
     </style>
-    <!-- Preload TinyCJK Wasm bridge onto globalThis.TinyCjk -->
     <script type="module" src="./tinycjk-loader.mjs"></script>
 </head>
 <body>
-    <canvas id="ComposeTarget"></canvas>
-    <script type="application/javascript" src="tinycjkComposeApp.js"></script>
+    <script defer src="tinycjkComposeApp.js"></script>
 </body>
 </html>

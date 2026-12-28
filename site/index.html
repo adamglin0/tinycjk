@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TinyCJK Heiti · 浏览器端实时子集字体</title>
-  <meta name="description" content="TinyCJK v2 Heiti: download ~38 KiB Wasm + 272 KiB model, then generate a real subset TTF in the browser." />
+  <link rel="icon" href="data:," />
+  <title>TinyCJK v3 · Noto Sans SC 浏览器端实时子集字体</title>
+  <meta name="description" content="TinyCJK v3 (Noto Sans CJK SC genuine quadratic Bezier outlines): download a 38.6 KiB Wasm runtime (17.8 KiB gzip) and a 765.6 KiB model covering 7,062 characters, then generate a real subset TTF in the browser." />
   <style>
     :root {
       --ink: #1c1917;
@@ -154,23 +155,24 @@
 <body>
   <div class="wrap">
     <header>
-      <div class="kicker">TinyCJK v2 · Heiti subset</div>
-      <h1>浏览器里按需生成黑体 TTF<br />On-demand Heiti fonts in the browser</h1>
+      <div class="kicker">TinyCJK v3 · Noto Sans SC outlines</div>
+      <h1>浏览器里按需生成 Noto Sans SC TTF<br />On-demand Noto Sans SC fonts in the browser</h1>
       <p class="lede">
-        只需下载约 38 KiB 的 Wasm 运行时和 272 KiB 汉字模型，即可在本地为任意中文文本生成真正的 TrueType 子集字体。
-        Download a ~38 KiB Wasm runtime and a 272 KiB model, then assemble a real subset <code>.ttf</code> for whatever Chinese text you type.
+        只需下载 38.6 KiB 的 Wasm 运行时（gzip 17.8 KiB）和 765.6 KiB 的 Noto Sans CJK SC 轮廓模型，即可在本地为覆盖范围内的中文文本生成真正的 TrueType 子集字体。模型含 7,062 个真实二次贝塞尔字形：全部 6,763 个 GB2312 汉字、ASCII、CJK 标点，以及 140 个常用现代 / 繁体字。
+        Download a 38.6 KiB Wasm runtime (17.8 KiB gzip) and a 765.6 KiB model of genuine Noto Sans CJK SC quadratic outlines, then assemble a real subset <code>.ttf</code> for the Chinese text you type.
       </p>
       <div class="chips">
-        <span class="chip"><strong>tinycjk.wasm</strong> 96.6 KiB · gzip ~38 KiB</span>
-        <span class="chip"><strong>tiny_cjk_model.gz</strong> 271.6 KiB</span>
-        <span class="chip"><strong>覆盖</strong> 9,574 汉字 / CJK coverage</span>
+        <span class="chip"><strong>tinycjk.wasm</strong> 38.6 KiB · gzip 17.8 KiB</span>
+        <span class="chip"><strong>tiny_cjk_model.gz</strong> 765.6 KiB</span>
+        <span class="chip"><strong>合计 gzip</strong> ~783 KiB</span>
+        <span class="chip"><strong>覆盖</strong> 7,062 字 · GB2312 + ASCII + 标点 + 140</span>
         <span class="chip"><strong>输出</strong> 标准 TTF · FontFace API</span>
       </div>
     </header>
 
     <section class="panel">
       <label class="field" for="input">输入任意中文 / Type any Chinese text</label>
-      <textarea id="input">你好世界！这是 TinyCJK 黑体 Wasm 子集字体测试。
+      <textarea id="input">你好世界！这是 TinyCJK v3 Noto Sans SC 子集字体测试。
 为着团困固国问赢林休好明 2026
 任意输入汉字，浏览器现场拼出 TTF 渲染。</textarea>
 
@@ -202,6 +204,8 @@
     </section>
 
     <footer>
+      字形轮廓来自 <a href="https://github.com/notofonts/noto-cjk">Noto Sans CJK SC</a>，以
+      <a href="https://openfontlicense.org/">SIL Open Font License 1.1</a> 授权。
       源码与 Compose Multiplatform <code>wasmJs</code> 示例：
       <a href="https://github.com/adamglin0/tinycjk">github.com/adamglin0/tinycjk</a>
     </footer>

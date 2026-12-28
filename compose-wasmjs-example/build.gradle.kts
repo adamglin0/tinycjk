@@ -1,9 +1,9 @@
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 
 plugins {
-    kotlin("multiplatform") version "2.1.20"
-    id("org.jetbrains.compose") version "1.8.0"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.1.20"
+    kotlin("multiplatform") version "2.5.0"
+    id("org.jetbrains.compose") version "1.13.0"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
 }
 
 kotlin {
@@ -19,14 +19,12 @@ kotlin {
     }
 
     sourceSets {
-        val wasmJsMain by getting {
-            dependencies {
-                implementation(compose.runtime)
-                implementation(compose.foundation)
-                implementation(compose.material3)
-                implementation(compose.ui)
-                implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.1")
-            }
+        wasmJsMain.dependencies {
+            implementation("org.jetbrains.compose.runtime:runtime:1.13.0")
+            implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
+            implementation("org.jetbrains.compose.material3:material3:1.13.0")
+            implementation("org.jetbrains.compose.ui:ui:1.13.0")
+            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
         }
     }
 }

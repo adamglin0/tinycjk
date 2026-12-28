@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -6,27 +8,30 @@ import kotlinx.coroutines.await
 import org.khronos.webgl.Int8Array
 import org.khronos.webgl.Uint8Array
 import org.khronos.webgl.get
+import kotlin.js.ExperimentalWasmJsInterop
+import kotlin.js.JsNumber
 import kotlin.js.Promise
 import kotlin.math.roundToInt
 
-/**
- * Low-level Kotlin/Wasm -> JS interop bridge to `globalThis.TinyCjk`
- * (provided by `src/wasmJsMain/resources/tinycjk-loader.mjs`).
- */
-@JsFun("(wasmUrl, modelUrl) => globalThis.TinyCjk.init(wasmUrl, modelUrl)")
-private external fun jsInitTinyCjk(wasmUrl: String, modelUrl: String): Promise<JsNumber>
+private fun jsInitTinyCjk(wasmUrl: String, modelUrl: String): Promise<JsNumber> = js(
+    """
+    (globalThis.TinyCjk
+        ? globalThis.TinyCjk.init(wasmUrl, modelUrl)
+        : import('./tinycjk-loader.mjs').then(m => m.initTinyCjk(wasmUrl, modelUrl)))
+    """
+)
 
-@JsFun("(text, strokeWidth) => globalThis.TinyCjk.buildSubsetTtf(text, strokeWidth)")
-private external fun jsBuildSubsetTtf(text: String, strokeWidth: Float): Uint8Array
+private fun jsBuildSubsetTtf(text: String, strokeWidth: Float): Uint8Array =
+    js("globalThis.TinyCjk.buildSubsetTtf(text, strokeWidth)")
 
-@JsFun("() => Boolean(globalThis.TinyCjk && globalThis.TinyCjk.isReady())")
-private external fun jsIsTinyCjkReady(): Boolean
+private fun jsIsTinyCjkReady(): Boolean =
+    js("Boolean(globalThis.TinyCjk && globalThis.TinyCjk.isReady())")
 
-@JsFun("(u8) => new Int8Array(u8.buffer, u8.byteOffset, u8.byteLength)")
-private external fun asInt8Array(u8: Uint8Array): Int8Array
+private fun asInt8Array(u8: Uint8Array): Int8Array =
+    js("new Int8Array(u8.buffer, u8.byteOffset, u8.byteLength)")
 
-@JsFun("() => performance.now()")
-internal external fun performanceNow(): Double
+internal fun performanceNow(): Double =
+    js("performance.now()")
 
 data class SubsetFontResult(
     val fontFamily: FontFamily,
@@ -46,7 +51,7 @@ object TinyCjkFont {
 
     /**
      * Load tinycjk.wasm and gunzip tiny_cjk_model.gz via browser DecompressionStream.
-     * Safe to call multiple times; returns loaded Chinese character count (9574).
+     * Safe to call multiple times; returns loaded character count (7062).
      */
     suspend fun init(
         wasmUrl: String = "./tinycjk.wasm",

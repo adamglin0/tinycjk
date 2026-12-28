@@ -23,7 +23,7 @@ async function gunzip(arrayBuffer) {
  * Load and initialize TinyCJK Wasm + gzipped model.
  * @param {string} wasmUrl - URL to tinycjk.wasm
  * @param {string} modelUrl - URL to tiny_cjk_model.gz
- * @returns {Promise<number>} Number of loaded Chinese characters (e.g. 9574)
+ * @returns {Promise<number>} Number of loaded character models (e.g. 7062)
  */
 export async function initTinyCjk(wasmUrl = "./tinycjk.wasm", modelUrl = "./tiny_cjk_model.gz") {
   if (wasmExports) return loadedCharCount;

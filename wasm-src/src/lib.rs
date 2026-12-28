@@ -1,4 +1,3 @@
-mod heiti;
 mod model;
 mod ttf;
 
@@ -74,14 +73,20 @@ pub extern "C" fn build_subset_ttf(utf8_ptr: *const u8, utf8_len: usize, stroke_
         Err(_) => return -3,
     };
 
+    // Map v2 stroke_width convention (56.0 = Regular, 92.0 = Bold) to synthetic embolden offset
     let sw = if stroke_width.is_finite() && stroke_width > 5.0 {
-        stroke_width as f64
+        stroke_width
     } else {
         56.0
     };
+    let embolden = if sw > 62.0 {
+        ((sw - 56.0) * 0.34).clamp(0.0, 14.0)
+    } else {
+        0.0
+    };
+    let is_bold = sw >= 74.0;
 
     let mut cps = BTreeSet::new();
-    // Always include space so line layout works cleanly
     cps.insert(0x20u32);
     for ch in text.chars() {
         cps.insert(ch as u32);
@@ -93,32 +98,21 @@ pub extern "C" fn build_subset_ttf(utf8_ptr: *const u8, utf8_len: usize, stroke_
         codepoint: None,
         advance: 500,
         contours: vec![
-            vec![(50, 0), (50, 700), (450, 700), (450, 0)],
-            vec![(100, 50), (400, 50), (400, 650), (100, 650)],
+            vec![(50, 0, true), (50, 700, true), (450, 700, true), (450, 0, true)],
+            vec![(100, 50, true), (400, 50, true), (400, 650, true), (100, 650, true)],
         ],
     });
 
     for cp in cps {
-        if model.has_char(cp) {
-            if let Some(strokes) = model.assemble(cp) {
-                let contours = heiti::cjk_strokes_to_contours(&strokes, sw);
-                glyphs.push(GlyphData {
-                    codepoint: Some(cp),
-                    advance: 1000,
-                    contours,
-                });
-            }
-        } else if let Some((adv, strokes)) = heiti::get_ascii_strokes(cp) {
-            let contours = heiti::ascii_strokes_to_contours(&strokes, sw);
+        if let Some((advance, contours)) = model.get_glyph(cp, embolden) {
             glyphs.push(GlyphData {
                 codepoint: Some(cp),
-                advance: adv,
+                advance,
                 contours,
             });
         }
     }
 
-    let is_bold = sw >= 74.0;
     let ttf_bytes = build_ttf(&glyphs, is_bold);
     let len = ttf_bytes.len() as i32;
     unsafe {
