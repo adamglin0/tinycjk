@@ -48,7 +48,9 @@ The model stores genuine Noto Sans CJK SC quadratic Bézier outlines, so each ge
 
 ## License and attribution
 
-Glyph outlines are derived from **Noto Sans CJK SC**, Copyright 2014–2021 Adobe, licensed under the [SIL Open Font License, Version 1.1](https://openfontlicense.org/). This project redistributes a subset of those outlines for on-demand TTF generation. See the [Noto CJK repository](https://github.com/notofonts/noto-cjk) for the upstream font and OFL text.
+This repository's software, Wasm runtime, loader, demo site, and Compose `wasmJs` sample are licensed under the **MIT + NO CLAUDE License (MITNC-1.0)** (`LicenseRef-MITNC-1.0`). See [`LICENSE`](LICENSE).
+
+Glyph outlines in `tiny_cjk_model.gz` are derived from **Noto Sans CJK SC**, Copyright 2014–2021 Adobe, licensed under the [SIL Open Font License, Version 1.1](https://openfontlicense.org/). This project redistributes a subset of those outlines for on-demand TTF generation. See the [Noto CJK repository](https://github.com/notofonts/noto-cjk) for the upstream font and OFL text.
 
 ## Repository layout
 
