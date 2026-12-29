@@ -1,13 +1,19 @@
 /**
- * TinyCJK-Heiti Wasm Loader (Browser & Compose wasmJs)
- * - Instantiates tinycjk.wasm
- * - Decompresses tiny_cjk_model.gz using native DecompressionStream('gzip')
- * - Exposes initTinyCjk(wasmUrl, modelUrl) and buildSubsetTtf(text, strokeWidth)
+ * TinyCJK Wasm Loader (Browser & Compose wasmJs)
+ * - Instantiates tinycjk.wasm once
+ * - Decompresses model .gz files with native DecompressionStream('gzip')
+ * - Caches decompressed model bytes per URL so runtime switching is cheap
+ * - Exposes initTinyCjk / loadModel / buildSubsetTtf
  */
 
 let wasmExports = null;
-let readyPromise = null;
+let wasmLoadPromise = null;
 let loadedCharCount = 0;
+let currentModelUrl = null;
+let lastLoadElapsedMs = 0;
+let lastLoadFromCache = false;
+let switchChain = Promise.resolve();
+const modelCache = new Map();
 const encoder = new TextEncoder();
 
 async function gunzip(arrayBuffer) {
@@ -19,62 +25,104 @@ async function gunzip(arrayBuffer) {
   return new Uint8Array(await resp.arrayBuffer());
 }
 
-/**
- * Load and initialize TinyCJK Wasm + gzipped model.
- * @param {string} wasmUrl - URL to tinycjk.wasm
- * @param {string} modelUrl - URL to tiny_cjk_model.gz
- * @returns {Promise<number>} Number of loaded character models (e.g. 7062)
- */
-export async function initTinyCjk(wasmUrl = "./tinycjk.wasm", modelUrl = "./tiny_cjk_model.gz") {
-  if (wasmExports) return loadedCharCount;
-  if (readyPromise) return readyPromise;
+function enqueue(task) {
+  const next = switchChain.then(task, task);
+  switchChain = next.catch(() => {});
+  return next;
+}
 
-  readyPromise = (async () => {
-    const [wasmResp, modelResp] = await Promise.all([fetch(wasmUrl), fetch(modelUrl)]);
+async function ensureWasm(wasmUrl = "./tinycjk.wasm") {
+  if (wasmExports) return wasmExports;
+  if (wasmLoadPromise) return wasmLoadPromise;
+
+  wasmLoadPromise = (async () => {
+    const wasmResp = await fetch(wasmUrl);
     if (!wasmResp.ok) throw new Error(`Failed to fetch ${wasmUrl}: ${wasmResp.status}`);
-    if (!modelResp.ok) throw new Error(`Failed to fetch ${modelUrl}: ${modelResp.status}`);
-
-    const [wasmBuf, modelGzBuf] = await Promise.all([
-      wasmResp.arrayBuffer(),
-      modelResp.arrayBuffer(),
-    ]);
-
-    const [{ instance }, modelRaw] = await Promise.all([
-      WebAssembly.instantiate(wasmBuf, {}),
-      gunzip(modelGzBuf),
-    ]);
-
-    const exp = instance.exports;
-    const ptr = exp.alloc(modelRaw.length);
-    new Uint8Array(exp.memory.buffer, ptr, modelRaw.length).set(modelRaw);
-    const count = exp.init_model(ptr, modelRaw.length);
-    exp.dealloc(ptr, modelRaw.length);
-
-    if (count <= 0) {
-      throw new Error(`TinyCJK init_model failed with code ${count}`);
-    }
-
-    wasmExports = exp;
-    loadedCharCount = count;
-    return count;
+    const wasmBuf = await wasmResp.arrayBuffer();
+    const { instance } = await WebAssembly.instantiate(wasmBuf, {});
+    wasmExports = instance.exports;
+    return wasmExports;
   })();
 
   try {
-    return await readyPromise;
+    return await wasmLoadPromise;
   } catch (err) {
-    readyPromise = null;
+    wasmLoadPromise = null;
     throw err;
   }
 }
 
+async function loadModelBytes(modelUrl) {
+  const cached = modelCache.get(modelUrl);
+  if (cached) return { bytes: cached, fromCache: true };
+
+  const modelResp = await fetch(modelUrl);
+  if (!modelResp.ok) throw new Error(`Failed to fetch ${modelUrl}: ${modelResp.status}`);
+  const modelRaw = await gunzip(await modelResp.arrayBuffer());
+  modelCache.set(modelUrl, modelRaw);
+  return { bytes: modelRaw, fromCache: false };
+}
+
+function applyModelBytes(modelRaw) {
+  const exp = wasmExports;
+  const ptr = exp.alloc(modelRaw.length);
+  new Uint8Array(exp.memory.buffer, ptr, modelRaw.length).set(modelRaw);
+  const count = exp.init_model(ptr, modelRaw.length);
+  exp.dealloc(ptr, modelRaw.length);
+  if (count <= 0) {
+    throw new Error(`TinyCJK init_model failed with code ${count}`);
+  }
+  return count;
+}
+
+/**
+ * Switch the active outline model. Reuses the instantiated Wasm module and
+ * cached decompressed bytes. Returns glyph count and load latency.
+ * @param {string} modelUrl
+ * @returns {Promise<{count: number, elapsedMs: number, fromCache: boolean, modelUrl: string}>}
+ */
+export async function loadModel(modelUrl = "./tiny_cjk_model.gz") {
+  return enqueue(async () => {
+    if (!wasmExports) {
+      throw new Error("TinyCJK Wasm is not initialized. Call initTinyCjk() first.");
+    }
+    const t0 = performance.now();
+    const { bytes, fromCache } = await loadModelBytes(modelUrl);
+    const count = applyModelBytes(bytes);
+    loadedCharCount = count;
+    currentModelUrl = modelUrl;
+    lastLoadFromCache = fromCache;
+    lastLoadElapsedMs = performance.now() - t0;
+    return {
+      count,
+      elapsedMs: lastLoadElapsedMs,
+      fromCache,
+      modelUrl,
+    };
+  });
+}
+
+/**
+ * Load tinycjk.wasm (once) and initialize the selected gzipped model.
+ * Safe to call again with a different modelUrl to switch models at runtime.
+ * @param {string} wasmUrl
+ * @param {string} modelUrl
+ * @returns {Promise<number>} Number of loaded glyphs
+ */
+export async function initTinyCjk(wasmUrl = "./tinycjk.wasm", modelUrl = "./tiny_cjk_model.gz") {
+  await ensureWasm(wasmUrl);
+  const result = await loadModel(modelUrl);
+  return result.count;
+}
+
 /**
  * Build a minimal TrueType (.ttf) subset font for the unique characters in `text`.
- * @param {string} text - Input string (Chinese, ASCII, digits, punctuation)
- * @param {number} strokeWidth - Stroke thickness in UPM units (56 = Regular, 92 = Bold)
- * @returns {Uint8Array} Valid .ttf binary bytes (copied out of Wasm memory)
+ * @param {string} text
+ * @param {number} strokeWidth
+ * @returns {Uint8Array}
  */
 export function buildSubsetTtf(text, strokeWidth = 56.0) {
-  if (!wasmExports) {
+  if (!wasmExports || !currentModelUrl) {
     throw new Error("TinyCJK is not initialized. Call initTinyCjk() first.");
   }
   const utf8 = encoder.encode(text || "");
@@ -90,19 +138,38 @@ export function buildSubsetTtf(text, strokeWidth = 56.0) {
   }
   const outPtr = wasmExports.get_ttf_ptr();
   const outLen = wasmExports.get_ttf_len();
-  // Return an independent copy so subsequent calls cannot overwrite it
   return new Uint8Array(wasmExports.memory.buffer, outPtr, outLen).slice();
 }
 
 export function isTinyCjkReady() {
-  return wasmExports !== null;
+  return wasmExports !== null && currentModelUrl !== null;
 }
 
-// Expose global bridge for Kotlin/Wasm (Compose wasmJs) interop
+export function getLoadedCharCount() {
+  return loadedCharCount;
+}
+
+export function getCurrentModelUrl() {
+  return currentModelUrl;
+}
+
+export function getLastLoadElapsedMs() {
+  return lastLoadElapsedMs;
+}
+
+export function getLastLoadFromCache() {
+  return lastLoadFromCache;
+}
+
 if (typeof globalThis !== "undefined") {
   globalThis.TinyCjk = {
     init: initTinyCjk,
+    loadModel,
     buildSubsetTtf,
     isReady: isTinyCjkReady,
+    getLoadedCharCount,
+    getCurrentModelUrl,
+    getLastLoadElapsedMs,
+    getLastLoadFromCache,
   };
 }
