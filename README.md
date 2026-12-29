@@ -4,7 +4,9 @@ TinyCJK v3 在浏览器里按需生成 **Noto Sans CJK SC** TrueType 子集字�
 
 **Live demo / 在线演示:** [https://adamglin0.github.io/tinycjk/](https://adamglin0.github.io/tinycjk/)
 
-在演示页可以输入中文、调节 Regular / Bold 粗细、查看生成耗时与子集 TTF 大小，并下载当前子集字体。资源路径均为相对路径（`./tinycjk.wasm`、`./tiny_cjk_model.gz`、`./tinycjk-loader.mjs`），因此 GitHub Pages 的 `/tinycjk/` 子路径可以直接工作。
+GitHub Pages 当前发布的是 Compose Multiplatform `wasmJs` 示例（[`compose-wasmjs-example/`](compose-wasmjs-example/)）。仓库中的 [`site/`](site/) 仍保留为轻量的纯 HTML + JS 演示。
+
+在演示页可以输入中文、调节 Regular / Bold 粗细、查看生成耗时与子集 TTF 大小。资源路径均为相对路径（`./tinycjk.wasm`、`./tiny_cjk_model.gz`、`./tinycjk-loader.mjs`），因此 GitHub Pages 的 `/tinycjk/` 子路径可以直接工作。
 
 ## Coverage
 
@@ -53,27 +55,47 @@ Glyph outlines are derived from **Noto Sans CJK SC**, Copyright 2014–2021 Adob
 ## Repository layout
 
 ```text
-site/                         GitHub Pages static demo
+site/                         Lightweight plain HTML + JS demo
   index.html
   tinycjk.wasm
   tiny_cjk_model.gz
   tinycjk-loader.mjs
   .nojekyll
 wasm-src/                     Rust source for tinycjk.wasm (v3)
-compose-wasmjs-example/       Compose Multiplatform wasmJs sample
-.github/workflows/pages.yml   Deploy site/ to GitHub Pages
+compose-wasmjs-example/       Compose Multiplatform wasmJs sample (GitHub Pages)
+.github/workflows/pages.yml   Build and deploy compose-wasmjs-example/ to GitHub Pages
 ```
 
-GitHub Pages is published from the official Actions workflow (`configure-pages` with `enablement: true`, `upload-pages-artifact`, `deploy-pages`). Merging to `main` updates [https://adamglin0.github.io/tinycjk/](https://adamglin0.github.io/tinycjk/).
+GitHub Pages is published from the official Actions workflow (`configure-pages` with `enablement: true`, `upload-pages-artifact`, `deploy-pages`). On push to `main`, the workflow builds `compose-wasmjs-example/` with `./gradlew :wasmJsBrowserDistribution` and publishes `build/dist/wasmJs/productionExecutable/` to [https://adamglin0.github.io/tinycjk/](https://adamglin0.github.io/tinycjk/). `site/` remains in the repository as the lightweight plain HTML + JS demo.
 
 ### Local preview
+
+Compose Multiplatform `wasmJs` sample (same app as the live GitHub Pages demo):
+
+```bash
+cd compose-wasmjs-example
+./gradlew :wasmJsBrowserDevelopmentRun
+```
+
+Production bundle, including the GitHub Pages `/tinycjk/` subpath:
+
+```bash
+cd compose-wasmjs-example
+./gradlew :wasmJsBrowserDistribution
+mkdir -p /tmp/pages-root/tinycjk
+cp -a build/dist/wasmJs/productionExecutable/. /tmp/pages-root/tinycjk/
+python3 -m http.server 8080 --directory /tmp/pages-root
+# open http://localhost:8080/tinycjk/
+```
+
+Lightweight plain HTML + JS demo in `site/`:
 
 ```bash
 python3 -m http.server 8080 --directory site
 # open http://localhost:8080/
 ```
 
-To simulate the GitHub Pages subpath:
+To simulate the GitHub Pages subpath for `site/`:
 
 ```bash
 mkdir -p /tmp/pages-root/tinycjk
@@ -95,7 +117,7 @@ Copy the rebuilt `.wasm` over `site/tinycjk.wasm` and `compose-wasmjs-example/sr
 
 ## Compose Multiplatform `wasmJs` integration
 
-The sample project in [`compose-wasmjs-example/`](compose-wasmjs-example/) loads TinyCJK once, then builds a Compose `FontFamily` from the generated subset TTF bytes. It is set up for Kotlin 2.5.0 and Compose Multiplatform 1.13.0.
+The sample project in [`compose-wasmjs-example/`](compose-wasmjs-example/) loads TinyCJK once, then builds a Compose `FontFamily` from the generated subset TTF bytes. It is set up for Kotlin 2.5.0 and Compose Multiplatform 1.13.0. The live GitHub Pages demo at [https://adamglin0.github.io/tinycjk/](https://adamglin0.github.io/tinycjk/) serves this Compose `wasmJs` example.
 
 1. Copy `tinycjk.wasm`, `tiny_cjk_model.gz`, and `tinycjk-loader.mjs` into `src/wasmJsMain/resources/`.
 2. Load the ES module from your `index.html`:
